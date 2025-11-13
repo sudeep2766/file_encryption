@@ -1,55 +1,71 @@
-from cryptography import fernet
+import argparse
+import base64
+import getpass
 import os
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-image_list = list()
-for item in os.listdir():
-    if os.path.isfile(item):
-        image_list.append(item)
+def derive_key(password, salt):
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=100000,
+    )
+    return base64.urlsafe_b64encode(kdf.derive(password.encode()))
 
-to_encrypt = list()
-for image in image_list:
-    if image == 'main.py' or image == 'decrypt.py' or image == 'thekey.key' or image == 'requirements.txt' or image == 'README.txt':
-        continue
-    else:
-        to_encrypt.append(image)
+def main():
+    parser = argparse.ArgumentParser(description="Encrypt files with password protection.")
+    parser.add_argument('--files', nargs='*', help='Specific files to encrypt (default: all eligible files)')
+    parser.add_argument('--backup', action='store_true', help='Create backups before encrypting')
+    args = parser.parse_args()
 
-key = fernet.Fernet.generate_key()
+    # Get all files
+    all_files = [f for f in os.listdir() if os.path.isfile(f)]
+    excluded = {'main.py', 'decrypt.py', 'thekey.key', 'requirements.txt', 'README.txt'}
+    to_encrypt = args.files if args.files else [f for f in all_files if f not in excluded]
 
-if os.path.exists('thekey.key'):
-    opt = input("Password file already exists. Are you sure on encrypting? (Y/n)")
-    if opt.lower() == 'y':
-        opt2 = input("Are you sure about that? If already encrypted the password will be overwritten and cannot be recovered (Y/n)")
-        if opt2.lower() == 'y':
-            with open ('thekey.key', 'wb') as thekey1:
-                thekey1.write(key)
+    if not to_encrypt:
+        print("No files to encrypt.")
+        return
 
-            for file in to_encrypt:
-                with open(file, 'rb')as encrypting:
-                    contents = encrypting.read()
-        
-                encrypted = fernet.Fernet(key).encrypt(contents)
+    print(f"Files to encrypt: {to_encrypt}")
 
-                with open(file, 'wb') as just_encrypting:
-                    just_encrypting.write(encrypted)
-            print("Encryption successful!")
-            print(to_encrypt)
+    # Generate Fernet key
+    key = Fernet.generate_key()
 
-        else:
-            print("Encryption aborted.")
-    else:
-        print("Encryption aborted.")
+    # Prompt for password to protect the key
+    password = getpass.getpass("Enter password to protect the key: ")
+    salt = os.urandom(16)
+    derived_key = derive_key(password, salt)
 
-else:
-    with open ('thekey.key', 'wb') as thekey1:
-        thekey1.write(key)
+    # Encrypt the Fernet key with the derived key
+    fernet_derived = Fernet(derived_key)
+    encrypted_key = fernet_derived.encrypt(key)
 
+    # Save salt and encrypted key
+    with open('thekey.key', 'wb') as f:
+        f.write(salt + encrypted_key)
+
+    # Encrypt files
     for file in to_encrypt:
-        with open(file, 'rb')as encrypting:
-            contents = encrypting.read()
+        try:
+            if args.backup:
+                os.rename(file, file + '.bak')
+                with open(file + '.bak', 'rb') as f:
+                    contents = f.read()
+            else:
+                with open(file, 'rb') as f:
+                    contents = f.read()
 
-        encrypted = fernet.Fernet(key).encrypt(contents)
+            encrypted = Fernet(key).encrypt(contents)
+            with open(file, 'wb') as f:
+                f.write(encrypted)
+        except Exception as e:
+            print(f"Error encrypting {file}: {e}")
 
-        with open(file, 'wb') as just_encrypting:
-            just_encrypting.write(encrypted)
-            print("Encryption successful!")
-            print(to_encrypt)
+    print("Encryption successful!")
+
+if __name__ == "__main__":
+    main()
